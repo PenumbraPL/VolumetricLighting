@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_common_h
-#define assetkit_common_h
+#ifndef __libassetkit__common_h
+#define __libassetkit__common_h
 
 /* since C99 or compiler ext */
 #include <stdint.h>
@@ -29,32 +29,21 @@
 #  include <stdio.h>
 #endif
 
-#if defined(_MSC_VER) || defined(__MINGW32__) || defined(__MINGW64__)
-#  define AK_WINAPI
-#endif
-
-#if defined(_MSC_VER) || defined(__MINGW32__) || defined(__MINGW64__)
-#  ifdef AK_STATIC
-#    define AK_EXPORT
-#  elif defined(AK_EXPORTS)
+#if defined(_WIN32)
+#  ifdef _assetkit_dll
 #    define AK_EXPORT __declspec(dllexport)
 #  else
 #    define AK_EXPORT __declspec(dllimport)
 #  endif
 #  define AK_HIDE
-#else
-#  define AK_EXPORT   __attribute__((visibility("default")))
-#  define AK_HIDE     __attribute__((visibility("hidden")))
-#endif
-
-#if defined(_MSC_VER)
 #  define AK_INLINE   __forceinline
 #  define AK_ALIGN(X) __declspec(align(X))
 #else
+#  define AK_EXPORT   __attribute__((visibility("default")))
+#  define AK_HIDE     __attribute__((visibility("hidden")))
 #  define AK_ALIGN(X) __attribute((aligned(X)))
 #  define AK_INLINE   static inline __attribute((always_inline))
 #endif
-
 
 #ifndef __has_builtin
 #  define __has_builtin(x) 0
@@ -93,4 +82,4 @@ typedef struct AkTwoWayIterBase {
   struct AkTwoWayIterBase *prev;
 } AkTwoWayIterBase;
 
-#endif /* assetkit_common_h */
+#endif /* __libassetkit__common_h */

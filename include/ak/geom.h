@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_geom_h
-#define assetkit_geom_h
+#ifndef ak_geom_h
+#define ak_geom_h
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -320,7 +320,6 @@ typedef struct AkSolids {
   uint32_t     inputCount;
 } AkSolids;
 
-/* TODO: */
 typedef struct AkBoundryRep {
   struct AkGeometry *geom;
   AkCurves          *curves;
@@ -346,12 +345,6 @@ typedef struct AkGeometry {
   AkMap             *materialMap;
   AkBoundingBox     *bbox;
 } AkGeometry;
-
-typedef enum AkMeshIsolateType {
-  AK_MESH_ISOLATE_NONE      = 0 << 0,
-  AK_MESH_ISOLATE_BUFFERS   = 1 << 1,
-  AK_MESH_ISOLATE_ACCESSORS = 2 << 2
-} AkMeshIsolateType;
 
 /*!
  * @brief Total input count except VERTEX input
@@ -514,14 +507,6 @@ ak_meshFixIndexBuffer(AkMesh          * __restrict mesh,
                       AkMeshPrimitive * __restrict prim,
                       AkDuplicator    * __restrict duplicator);
 
-
-void
-ak_meshReIndexInputs(AkMesh * __restrict mesh);
-
-void
-ak_inputNameIndexed(AkInput * __restrict input,
-                    char    * __restrict buf);
-
 AK_EXPORT
 void
 ak_inputNameBySet(AkInput * __restrict input,
@@ -533,31 +518,7 @@ ak_meshInputGet(AkMeshPrimitive *prim,
                 const char      *inputSemantic,
                 uint32_t         set);
 
-AK_EXPORT
-bool
-ak_meshIsIsolated(AkMesh *mesh);
-
-/*!
- * @brief current isolation rule
- *
- * 1. Separated buffer per accessor
- * 2. Separated accessor per input
- *
- * @return true if the rules are match
- */
-AK_EXPORT
-bool
-ak_meshIsPrimIsolated(AkMeshPrimitive *prim);
-
-AK_EXPORT
-void
-ak_meshIsolate(AkMesh *mesh);
-
-AK_EXPORT
-void
-ak_meshIsolatePrim(AkMeshPrimitive *prim);
-
 #ifdef __cplusplus
 }
 #endif
-#endif /* assetkit_geom_h */
+#endif /* ak_geom_h */

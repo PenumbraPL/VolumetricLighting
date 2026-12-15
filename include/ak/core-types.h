@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_core_types_h
-#define assetkit_core_types_h
+#ifndef ak_core_types_h
+#define ak_core_types_h
 
 typedef const char           *AkString;
 typedef char                 *AkMutString;
@@ -35,8 +35,8 @@ typedef AkInt                 AkInt4[4];
 typedef AkFloat               AkFloat2[2];
 typedef AkDouble              AkDouble2[2];
 
-typedef              AkFloat  AkFloat3[3];
-typedef              AkDouble AkDouble3[3];
+typedef AK_ALIGN(8)  AkFloat  AkFloat3[3];
+typedef AK_ALIGN(8)  AkDouble AkDouble3[3];
 typedef AK_ALIGN(16) AkFloat  AkFloat4[4];
 typedef AK_ALIGN(16) AkDouble AkDouble4[4];
 typedef AK_ALIGN(32) AkDouble AkDouble4x4[4];
@@ -65,4 +65,4 @@ AK__DEF_ARRAY(AkString);
 
 #undef AK__DEF_ARRAY
 
-#endif /* assetkit_core_types_h */
+#endif /* ak_core_types_h */

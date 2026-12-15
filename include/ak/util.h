@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_util_h
-#define assetkit_util_h
+#ifndef ak_util_h
+#define ak_util_h
 
 #include "common.h"
 
@@ -33,4 +33,4 @@ AK_EXPORT
 int
 ak_digitsize(size_t number);
 
-#endif /* assetkit_util_h */
+#endif /* ak_util_h */

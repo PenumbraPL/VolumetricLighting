@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_controller_h
-#define assetkit_controller_h
+#ifndef ak_controller_h
+#define ak_controller_h
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -56,6 +56,7 @@ typedef struct AkSkin {
 
 typedef struct AkMorphTarget {
   struct AkMorphTarget *next;
+  AkMeshPrimitive      *prim;   /* mesh primitive             */
   AkInput              *input;  /* per-target inputs to morph */
   float                 weight; /* per-target default weight  */
   uint32_t              inputCount;
@@ -101,10 +102,10 @@ typedef struct AkInstanceSkin {
  */
 AK_EXPORT
 size_t
-ak_skinInterleave(AkBoneWeights * __restrict source,
-                  uint32_t                   maxJoint,
-                  uint32_t                   itemCount,
-                  void         ** __restrict buff);
+ak_skinFill(AkBoneWeights * __restrict source,
+            uint32_t                   maxJoint,
+            uint32_t                   itemCount,
+            void         ** __restrict buff);
 
 /*!
 * @brief inspect a morph to get bufferSize and bufferStride to alloc memory for
@@ -151,4 +152,4 @@ ak_morphInterleave(void    * __restrict buff,
 #ifdef __cplusplus
 }
 #endif
-#endif /* assetkit_controller_h */
+#endif /* ak_controller_h */

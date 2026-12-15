@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_h
-#define assetkit_h
+#ifndef __libassetkit__assetkit__h_
+#define __libassetkit__assetkit__h_
 
 #include <stdlib.h>
 #include <time.h>
@@ -45,8 +45,7 @@ typedef enum AkFileType {
   AK_FILE_TYPE_GLTF      = 2,
   AK_FILE_TYPE_WAVEFRONT = 3,
   AK_FILE_TYPE_STL       = 4,
-  AK_FILE_TYPE_PLY       = 5,
-  AK_FILE_TYPE_3MF       = 6
+  AK_FILE_TYPE_PLY       = 5
 } AkFileType;
 
 typedef enum AkAltitudeMode {
@@ -575,4 +574,4 @@ ak_setFetchFromURLHandler(AkFetchFromURLHandler handler);
 #ifdef __cplusplus
 }
 #endif
-#endif /* assetkit_h */
+#endif /* __libassetkit__assetkit__h_ */

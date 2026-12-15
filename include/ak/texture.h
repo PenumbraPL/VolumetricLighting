@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_texture_h
-#define assetkit_texture_h
+#ifndef ak_texture_h
+#define ak_texture_h
 
 #include "common.h"
 #include "image.h"
@@ -87,4 +87,4 @@ typedef struct AkTextureRef {
   int               slot;
 } AkTextureRef;
 
-#endif /* assetkit_texture_h */
+#endif /* ak_texture_h */

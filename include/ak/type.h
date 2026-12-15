@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef assetkit_types_h
-#define assetkit_types_h
+#ifndef ak_types_h
+#define ak_types_h
 
 #include "common.h"
 #include <stdbool.h>
@@ -134,4 +134,4 @@ AK_EXPORT
 void
 ak_registerType(AkTypeId typeId, AkTypeDesc *desc);
 
-#endif /* assetkit_types_h */
+#endif /* ak_types_h */
