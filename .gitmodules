@@ -1,0 +1,19 @@
+[submodule "stb"]
+	path = src/stb
+	url = https://github.com/nothings/stb.git
+	branch = master
+
+[submodule "spdlog-1.x"]
+	path = src/spdlog-1.x
+	url = https://github.com/gabime/spdlog.git
+	branch = v1.x
+
+[submodule "imgui"]
+	path = src/imgui
+	url = https://github.com/ocornut/imgui.git
+	branch = v1.90
+
+[submodule "glm"]
+	path = src/glm
+	url = https://github.com/g-truc/glm.git
+	branch = 1.0.3
