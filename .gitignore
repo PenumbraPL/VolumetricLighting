@@ -30,10 +30,15 @@
 *.exe
 *.out
 *.app
+
+*.pdb
+*.exp
+
 /.vs/VolumetricLighting/v17
 /x64/Debug
 /.vs
 /bin
 /Debug
 /logs
-/Volumetr.9253f1f0/x64/Debug
+/Volumetr.*
+/build
