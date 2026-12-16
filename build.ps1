@@ -103,6 +103,11 @@ if (-not (Test-Path $projectRoot/lib -PathType Container)){
     New-Item -ItemType Directory -Path $projectRoot/lib | Out-Null
 }
 
+if (-not (Test-Path $projectRoot/include -PathType Container)){
+    Write-Output "Creating include folder ...."
+    New-Item -ItemType Directory -Path $projectRoot/include  | Out-Null
+}
+
 Write-Output "Copying build artifacts ...."
 Copy-Item -Path "$assetkitBuildDir/x64/Release/*" -Destination "$projectRoot/lib/" -Include "*.dll", "*.lib" -Verbose
 Copy-Item -Path "$dsBuildDir/x64/Release/*" -Destination "$projectRoot/lib/" -Include "*.dll", "*.lib" -Verbose                    # TODO: copy too much from here
