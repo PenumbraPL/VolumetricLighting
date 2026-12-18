@@ -6,7 +6,6 @@
 
 extern spdlog::logger logger;
 
-
 void* imageLoadFromFile(
     const char* __restrict path,
     int* __restrict width,
@@ -35,9 +34,33 @@ void imageFlipVerticallyOnLoad(bool flip)
 }
 
 
+// Possible assettypes:
+// - AkImage
+// - AkBuffer
+// - AkTexture
+// - propably others ...
+template <typename AssetType>
+void alloc(AkDoc* doc, OrderedAssets& dataViews)
+{
+    dataViews.clear();
+    // What with and libimages ??
+    int j = 0;
+    FListItem* i = (typeid(AkBuffer) == typeid(AssetType)) ? (FListItem*)doc->lib.buffers : doc->lib.images;
+    if (i) {
+        do {
+            AssetType* img = (AssetType*)i->data;
+            dataViews.insert({ {img, 0} });
+            i = i->next;
+        } while (i);
+        for (auto& u : dataViews) {
+            u.second = j++;
+        }
+    }
+}
 
 
-void Drawable::createPipeline(std::string shaderPath[5])
+
+void ShadersPipeline::createPipeline(ShadersSources shaderPath)
 {
     char* shader[5];
     glGenProgramPipelines(1, &pipeline);
@@ -47,9 +70,9 @@ void Drawable::createPipeline(std::string shaderPath[5])
 
     for (int i = VERTEX; i <= GEOMETRY; i++) {
         if (!shaderPath[i].empty()) {
-            shader[i] = read_file(shaderPath[i].c_str());
+            shader[i] = readFile(shaderPath[i].c_str());
             if (!shader[i]) {
-                SPDLOG_LOGGER_ERROR(&logger, "=================== Coulnt find " + shaderPath[i] + " ==============================");
+                logger.error("=================== Coulnt find " + shaderPath[i] + " ==============================");
             }
             programs[i] = glCreateShaderProgramv(ds[i], 1, &shader[i]);
             free(shader[i]);
@@ -58,14 +81,14 @@ void Drawable::createPipeline(std::string shaderPath[5])
             if (!linkageStatus) {
                 GLchar info[1024];
                 glGetProgramInfoLog(programs[i], 1024, NULL, info);
-                SPDLOG_LOGGER_ERROR(&logger, info);
+                logger.info(info);
             }
             glUseProgramStages(pipeline, dsb[i], programs[i]);
         }
     }
 }
 
-void Drawable::deletePipeline()
+void ShadersPipeline::deletePipeline()
 {
     glBindProgramPipeline(0);
 
@@ -77,33 +100,113 @@ void Drawable::deletePipeline()
     glDeleteVertexArrays(1, &vao);
 }
 
-    
-void Drawable::loadMatrix(AkNode* node)
-{
-    float* t1 = (float*)calloc(16, sizeof(float));
-    float* t2 = (float*)calloc(16, sizeof(float));
-    ak_transformCombineWorld(node, t1);
-    ak_transformCombine(node, t2);
-    worldTransform = glm::make_mat4x4(t1);
-    localTransform = glm::make_mat4x4(t2);
-    free(t1);
-    free(t2);
-}
-/*
-cloud
-    glGenBuffers(1, &depthBuffer);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, depthBuffer);
-    glNamedBufferData(depthBuffer, width * height * 16, NULL, GL_DYNAMIC_COPY);
 
-*/
-// TO DO: everything setup here should be placed in one class
-void Drawable::processMesh(AkMeshPrimitive* primitive)
+void ShadersPipeline::bindVertexArray()
 {
-    if (primitive->indices) {
-        verticleIndecies = (uint32_t*)primitive->indices->items;
-        verticleIndeciesSize = (unsigned int)primitive->indices->count;
+    glBindVertexArray(vao);
+    if (vertexPosBindingLocation != 0xFFFFFFFF) {
+        formatAttribute(vertexPosBindingLocation, accessor[POSITION]);
+        glEnableVertexArrayAttrib(vao, vertexPosBindingLocation);
+    }
+    if (normalsBindingLocation != 0xFFFFFFFF) {
+        formatAttribute(normalsBindingLocation, accessor[NORMALS]);
+        glEnableVertexArrayAttrib(vao, normalsBindingLocation);
+    }
+    if (textureBindingLocation != 0xFFFFFFFF) {
+        formatAttribute(textureBindingLocation, accessor[TEXTURES]);
+        glEnableVertexArrayAttrib(vao, textureBindingLocation);
+    }
+}
+
+void ShadersPipeline::getLocation(BindingPointCollection uniformNames)
+{
+    GLchar name[32]; // dump - currently it suspect no data to be written to it
+    bindingNames = uniformNames;
+    for (int i = VERTEX; i <= GEOMETRY; i++) {
+        if (uniformNames[i].size()) {
+            bindingLocationIndecies[i] = new GLuint[ uniformNames[i].size() ];
+            bindingTypes[i] = new GLenum[ uniformNames[i].size() ];
+            for (int j = 0; j < uniformNames[i].size(); j++) {
+                bindingLocationIndecies[i][j] = glGetUniformLocation(programs[i], uniformNames[i].data()[j].c_str());
+                if (bindingLocationIndecies[i][j] != 0xFFFFFFFF) {
+                    GLint size;
+                    glGetActiveUniform(programs[i], bindingLocationIndecies[i][j], 32, NULL, &size, &bindingTypes[i][j], name);
+                }
+            }
+            //glGetUniformIndices(programs[i], uniformNames[i].size(), uniformNames[i].data(), bindingLocationIndecies[i]);
+        }
     }
 
+    vertexPosBindingLocation = glGetAttribLocation(programs[VERTEX], "vPos");
+    normalsBindingLocation = glGetAttribLocation(programs[VERTEX], "vNor");
+    textureBindingLocation = glGetAttribLocation(programs[VERTEX], "vTex");
+
+    //glObjectLabel(GL_BUFFER, buffers[binding_point], -1, "Vertex Buffer");
+}
+
+void bindUniform(GLuint program, GLuint location, GLenum type, void* value)
+{
+    switch (type) {
+    case GL_FLOAT:
+        glProgramUniform1f(program, location, *((GLfloat*)value));
+        break;
+    case GL_INT:
+        glProgramUniform1i(program, location, *((GLint*)value));
+        break;
+    case GL_UNSIGNED_INT:
+        glProgramUniform1ui(program, location, *((GLuint*)value));
+        break;
+    case GL_FLOAT_VEC2:
+        glProgramUniform2fv(program, location, 1, glm::value_ptr(*((glm::vec2*)value)));
+        break;
+    case GL_INT_VEC2:
+        glProgramUniform2iv(program, location, 1, glm::value_ptr(*((glm::ivec2*)value)));
+        break;
+    case GL_UNSIGNED_INT_VEC2:
+        glProgramUniform2uiv(program, location, 1, glm::value_ptr(*((glm::uvec2*)value)));
+        break;
+    case GL_FLOAT_VEC3:
+        glProgramUniform3fv(program, location, 1, glm::value_ptr(*((glm::vec3*)value)));
+        break;
+    case GL_INT_VEC3:
+        glProgramUniform3iv(program, location, 1, glm::value_ptr(*((glm::ivec3*)value)));
+        break;
+    case GL_UNSIGNED_INT_VEC3:
+        glProgramUniform3uiv(program, location, 1, glm::value_ptr(*((glm::uvec3*)value)));
+        break;
+    case GL_FLOAT_VEC4:
+        glProgramUniform4fv(program, location, 1, glm::value_ptr(*((glm::vec4*)value)));
+        break;
+    case GL_INT_VEC4:
+        glProgramUniform4iv(program, location, 1, glm::value_ptr(*((glm::ivec4*)value)));
+        break;
+    case GL_UNSIGNED_INT_VEC4:
+        glProgramUniform4uiv(program, location, 1, glm::value_ptr(*((glm::uvec4*)value)));
+        break;
+    case GL_FLOAT_MAT2:
+        glProgramUniformMatrix2fv(program, location, 1, GL_FALSE, glm::value_ptr(*((glm::mat2*)value)));
+        break;
+    case GL_FLOAT_MAT3:
+        glProgramUniformMatrix3fv(program, location, 1, GL_FALSE, glm::value_ptr(*((glm::mat3*)value)));
+        break;
+    case GL_FLOAT_MAT4:
+        glProgramUniformMatrix4fv(program, location, 1, GL_FALSE, glm::value_ptr(*((glm::mat4*)value)));
+        break;
+    }
+}
+
+void ShadersPipeline::bindUniform(std::array<std::vector<void*>, 5> values)
+{
+    for (int i = 0; i < 5; i++) {
+        for (int j = 0; j < values[i].size(); j++) {
+            ::bindUniform(programs[i], bindingLocationIndecies[i][j], bindingTypes[i][j], values[i][j]);
+        }
+    }
+}
+
+
+void ShadersPipeline::processMesh(AkMeshPrimitive* primitive)
+{
     int set = primitive->input->set;
     AkInput* wgs = ak_meshInputGet(primitive, "WEIGHTS", set);
     AkInput* jts = ak_meshInputGet(primitive, "JOINTS", set);
@@ -123,215 +226,10 @@ void Drawable::processMesh(AkMeshPrimitive* primitive)
     accessor[JOINTS] = jts ? jts->accessor : nullptr;
     accessor[COLORS] = col ? col->accessor : nullptr;
     accessor[TANGENTS] = tan ? tan->accessor : nullptr;
-
-    if (primitive->material) {
-        AkMaterial* mat = primitive->material;
-        AkEffect* ef = (AkEffect*)ak_instanceObject(&mat->effect->base);
-        AkTechniqueFxCommon* tch = ef->profile->technique->common;
-        if (tch) {
-            set_up_color(tch->ambient, primitive, *this, AMBIENT, panelConfig);
-            set_up_color(tch->emission, primitive, *this, EMISIVE, panelConfig);
-            set_up_color(tch->diffuse, primitive, *this, DIFFUSE, panelConfig);
-            set_up_color(tch->specular, primitive, *this, SPECULAR, panelConfig);
-
-            switch (tch->type) {
-            case AK_MATERIAL_METALLIC_ROUGHNESS: {
-                AkMetallicRoughness* mr = (AkMetallicRoughness*)tch;
-                AkColorDesc alb_cd;
-                AkColorDesc mr_cd;
-                AkColor col;
-                mr_cd.color = &col;
-
-                alb_cd.color = &mr->albedo;
-                alb_cd.texture = mr->albedoTex;
-                mr_cd.color->rgba.R = mr->metallic;
-                mr_cd.color->rgba.G = mr->roughness;
-                mr_cd.texture = mr->metalRoughTex;
-                set_up_color(&alb_cd, primitive, *this, ALBEDO, panelConfig);
-                set_up_color(&mr_cd, primitive, *this, MET_ROUGH, panelConfig);
-                break;
-            }
-
-            case AK_MATERIAL_SPECULAR_GLOSSINES: {
-                AkSpecularGlossiness* sg = (AkSpecularGlossiness*)tch;
-                AkColorDesc sg_cd;
-                AkColorDesc dif_cd;
-                sg_cd.color = &sg->specular;
-                sg_cd.texture = sg->specGlossTex;
-                dif_cd.color = &sg->diffuse;
-                dif_cd.texture = sg->diffuseTex;
-                set_up_color(&sg_cd, primitive, *this, SP_GLOSSINESS, panelConfig);
-                set_up_color(&dif_cd, primitive, *this, SP_DIFFUSE, panelConfig);
-                break;
-            }
-            };
-        }
-    }
 }
 
 
-// unused
-void Drawable::allocUnique()
-{
-    for (int i = 0; i < 7; i++) {
-        if (accessor[i]) {
-            glCreateBuffers(1, &primitiveDataBuffer[i]);
-            glNamedBufferData(primitiveDataBuffer[i], accessor[i]->buffer->length, accessor[i]->buffer->data, GL_STATIC_DRAW);
-        }
-    }
-}
-
-void Drawable::bindVertexArray()
-{
-    glBindVertexArray(vao);
-    if (vertexPosBindingLocation != 0xFFFFFFFF) {
-        format_attribute(vertexPosBindingLocation, accessor[POSITION]);
-        glEnableVertexArrayAttrib(vao, vertexPosBindingLocation);
-    }
-    if (normalsBindingLocation != 0xFFFFFFFF) {
-        format_attribute(normalsBindingLocation, accessor[NORMALS]);
-        glEnableVertexArrayAttrib(vao, normalsBindingLocation);
-    }
-    if (textureBindingLocation != 0xFFFFFFFF) {
-        format_attribute(textureBindingLocation, accessor[TEXTURES]);
-        glEnableVertexArrayAttrib(vao, textureBindingLocation);
-    }
-}
-
-void Drawable::draw(
-    GLuint& lights_buffer,
-    std::map <void*, unsigned int>& bufferViews,
-    GLuint* docDataBuffer,
-    glm::vec3& eye,
-    glm::mat4& MVP,
-    glm::mat4& Projection)
-{
-    bindVertexArray();
-
-    glBindVertexArray(vao);
-    glBindProgramPipeline(pipeline);
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, lights_buffer);
-
-    glm::vec3 camera_view = eye;
-    glm::vec3 camera_dir = glm::vec3(0.) - eye;
-
-    glm::mat4 Model = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f));
-    glm::mat4 MVPPos = MVP * Model * localTransform; // check is it correct?
-
-
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][0], 1, GL_FALSE, glm::value_ptr(MVPPos));
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][1], 1, GL_FALSE, glm::value_ptr(Projection));
-    glProgramUniform3fv(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][0], 1, glm::value_ptr(camera_view));
-
-    {
-        glm::ivec4 isTex;
-        isTex.r = textures[MET_ROUGH] ? 1 : 0;
-        isTex.g = textures[MET_ROUGH] ? 1 : 0;
-        isTex.b = textures[ALBEDO] ? 1 : 0;
-        isTex.a = 0;
-
-        glProgramUniform4iv(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][5], 1, glm::value_ptr(isTex));
-        glProgramUniform1f(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][2], colors[MET_ROUGH].r);
-        glProgramUniform1f(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][1], colors[MET_ROUGH].g);
-        //glProgramUniform1f(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][4], colors[AO].x);
-        glProgramUniform4fv(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][3], 1, glm::value_ptr(colors[ALBEDO]));
-    }
-
-    bindVertexBuffer(bufferViews, docDataBuffer);
-    bindTextures();
-
-    glDrawElements(GL_TRIANGLES, verticleIndeciesSize, GL_UNSIGNED_INT, verticleIndecies);
-}
-
-
-
-void Drawable::getLocation(std::vector<const char*> uniformNames[5])
-{
-    for (int i = VERTEX; i <= GEOMETRY; i++) {
-        if (uniformNames[i].size()) {
-            bindingLocationIndecies[i] = (GLuint*)calloc(uniformNames[i].size(), sizeof(GLuint));
-            for (int j = 0; j < uniformNames[i].size(); j++) {
-                bindingLocationIndecies[i][j] = glGetUniformLocation(programs[i], uniformNames[i].data()[j]);
-            }
-            //glGetUniformIndices(programs[i], uniformNames[i].size(), uniformNames[i].data(), bindingLocationIndecies[i]);
-        }
-    }
-
-    vertexPosBindingLocation = glGetAttribLocation(programs[VERTEX], "vPos");
-    normalsBindingLocation = glGetAttribLocation(programs[VERTEX], "vNor");
-    textureBindingLocation = glGetAttribLocation(programs[VERTEX], "vTex");
-
-    //glObjectLabel(GL_BUFFER, buffers[binding_point], -1, "Vertex Buffer");
-}
-
-
-
-void Drawable::allocAll(AkDoc* doc)
-{
-    bufferViews.clear();
-    textureViews.clear();
-    imageViews.clear();
-
-    // What with and libimages ??
-    int j = 0;
-    FListItem* i = doc->lib.images;
-    if (i) {
-        do {
-            AkImage* img = (AkImage*)i->data;
-            imageViews.insert({ {img, 0} });
-            i = i->next;
-        } while (i);
-        for (auto& u : imageViews) {
-            u.second = j++;
-        }
-    }
-
-    j = 0;
-    FListItem* t = doc->lib.textures;
-    if (t) {
-        do {
-            AkTexture* tex = (AkTexture*)t->data;
-            textureViews.insert({ {tex, 0} });
-            t = t->next;
-        } while (t);
-        for (auto& u : textureViews) {
-            u.second = j++;
-        }
-    }
-
-    j = 0;
-    FListItem* b = (FListItem*)doc->lib.buffers;
-    if (b) {
-        do {
-            AkBuffer* buf = (AkBuffer*)b->data;
-            bufferViews.insert({ {buf, 0} });
-            b = b->next;
-        } while (b);
-        for (auto& u : bufferViews) {
-            u.second = j++;
-        }
-    }
-}
-
-GLuint* Drawable::parseBuffors()
-{
-    //  glGenVertexArrays(1, &vao);
-        // glBindVertexArray(vao);
-
-    GLuint* docDataBuffer = (GLuint*)calloc(bufferViews.size(), sizeof(GLuint));
-    glCreateBuffers((GLsizei)bufferViews.size(), docDataBuffer);
-    for (auto& buffer : bufferViews) {
-        unsigned int i = bufferViews[buffer.first];
-        glNamedBufferData(docDataBuffer[i], ((AkBuffer*)buffer.first)->length, ((AkBuffer*)buffer.first)->data, GL_STATIC_DRAW);
-    }
-    return docDataBuffer;
-}
-
-
-
-
-void Drawable::bindVertexBuffer(std::map <void*, unsigned int>& bufferViews, GLuint* docDataBuffer)
+void ShadersPipeline::bindVertexBuffer(OrderedAssets& bufferViews, GLuint* docDataBuffer)
 {
     int j;
     int binding_point;
@@ -358,7 +256,101 @@ void Drawable::bindVertexBuffer(std::map <void*, unsigned int>& bufferViews, GLu
 }
 
 
-void Drawable::bindTextures()
+void Drawable::loadMatrix(AkNode* node)
+{
+    float rawTransform[16];
+    ak_transformCombine(node, rawTransform);
+    transforms->localTransform = glm::make_mat4x4(rawTransform);
+}
+/*
+cloud
+    glGenBuffers(1, &depthBuffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, depthBuffer);
+    glNamedBufferData(depthBuffer, width * height * 16, NULL, GL_DYNAMIC_COPY);
+
+*/
+// TO DO: everything setup here should be placed in one class
+void Drawable::processMesh(AkMeshPrimitive* primitive)
+{
+    if (primitive->indices) {
+        allAssets.verticleIndecies = (uint32_t*)primitive->indices->items;
+        allAssets.verticleIndeciesSize = (unsigned int)primitive->indices->count;
+    }
+
+    shaders.processMesh(primitive);
+
+    AkMaterial* mat = primitive->material;
+    //while (mat) {
+        material = scene->materials[mat];
+    //    mat = (AkMaterial*)mat->base.next;
+    //}
+}
+
+
+void Drawable::draw(Scene& scene)
+{
+    glm::vec3 camera_view = scene.cameraEye.eye;
+    glm::vec3 camera_dir = glm::vec3(0.) - scene.cameraEye.eye;
+
+    glm::ivec4 isTex;
+    isTex.r = material.textures[MET_ROUGH] ? 1 : 0;
+    isTex.g = material.textures[MET_ROUGH] ? 1 : 0;
+    isTex.b = material.textures[ALBEDO] ? 1 : 0;
+    isTex.a = 0;
+
+    shaders.bindVertexArray(); //vao (format)
+
+    glBindProgramPipeline(shaders.pipeline); // shaders
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, scene.sceneLights.lightsBuffer);
+
+    // same arguments and same order as createpipeline
+    shaders.bindUniform({ { 
+        {&transforms->MV, &scene.cameraEye.Projection},
+        {&camera_view, &material.colors[MET_ROUGH].g, &material.colors[MET_ROUGH].r, 
+        &material.colors[ALBEDO], &isTex, &transforms->inverseMV} 
+    } });
+
+    shaders.bindVertexBuffer(*allAssets.bufferViews, allAssets.docDataBuffer);  // vbo
+    material.bindTextures(); // bind textures
+
+    glDrawElements(GL_TRIANGLES, allAssets.verticleIndeciesSize, GL_UNSIGNED_INT, allAssets.verticleIndecies);
+}
+
+
+
+void Drawable::allocAll(AkDoc* doc)
+{
+    if (!this->allAssets.imageViews) {
+        this->allAssets.imageViews = new OrderedAssets{};
+    }
+    if (!this->allAssets.bufferViews) {
+        this->allAssets.bufferViews = new OrderedAssets{};
+    }
+    if (!this->allAssets.textureViews) {
+        this->allAssets.textureViews = new OrderedAssets{};
+    }
+    alloc<AkImage>(doc, *this->allAssets.imageViews);
+    alloc<AkBuffer>(doc, *this->allAssets.bufferViews);
+    alloc<AkTexture>(doc, *this->allAssets.textureViews);
+}
+
+
+GLuint* Drawable::parseBuffors()
+{
+    GLuint* docDataBuffer = new GLuint[ allAssets.bufferViews->size() ];
+    glCreateBuffers((GLsizei) allAssets.bufferViews->size(), docDataBuffer);
+    for (auto& buffer : *allAssets.bufferViews) {
+        unsigned int i = (*allAssets.bufferViews)[buffer.first];
+        glNamedBufferData(docDataBuffer[i], ((AkBuffer*)buffer.first)->length, ((AkBuffer*)buffer.first)->data, GL_STATIC_DRAW);
+    }
+
+    return docDataBuffer;
+}
+
+
+
+void Material::bindTextures()
 {
     for (unsigned int type = AMBIENT; type < TT_SIZE; type++) {
         GLuint sampler = samplers[(TextureType)type];
@@ -375,8 +367,7 @@ void Drawable::bindTextures()
     }
 }
 
-
-void Drawable::deleteTexturesAndSamplers()
+void Material::deleteTexturesAndSamplers()
 {
     for (unsigned int type = AMBIENT; type < TT_SIZE; type++) {
         if (textures[type]) {
@@ -391,178 +382,145 @@ void Drawable::deleteTexturesAndSamplers()
 
 /* ================================================ */
 
-    void Scene::updateLights(GLuint lightsBuffer, unsigned int lightDataSize, ConfigContext& panelConfig) {
-        if (panelConfig.getLightsSize() != lightDataSize) {
-            if (panelConfig.getLightsSize() > lightDataSize) {
-                lightDataSize = panelConfig.getLightsSize();
-                int lightsBufferSize = (int)sizeof(PointLight) * lights.size();
-                glNamedBufferData(lightsBuffer, sizeof(LightsList) + lightsBufferSize, NULL, GL_DYNAMIC_DRAW);
-            }
-            lightDataSize = panelConfig.getLightsSize();
-            int lightsBufferSize = (int)sizeof(PointLight) * lights.size();
-            glNamedBufferSubData(lightsBuffer, offsetof(LightsList, list), lightsBufferSize, lights.data());
-            glNamedBufferSubData(lightsBuffer, offsetof(LightsList, size), sizeof(unsigned int), &lightDataSize);
-        }
-        PointLight newLight = panelConfig.getLight();
-        if (compare_lights(lights.data()[panelConfig.lightId], newLight)) {
-            lights.data()[panelConfig.lightId] = newLight;
-            LightsList* ptr = (LightsList*)glMapNamedBuffer(lightsBuffer, GL_WRITE_ONLY);
-            memcpy_s((void*)&ptr->list[panelConfig.lightId], sizeof(PointLight), &newLight, sizeof(PointLight));
-            glUnmapNamedBuffer(lightsBuffer);
-            panelConfig.updateLight();
-        }
-    }
-
-    void Scene::initLights() {
-        lights.clear();
-        lights.push_back({ glm::vec3(1.5f, 1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, 1.f, 1.f), glm::vec3(1.f, 1.f, 1.f), glm::vec3(1.f, 1.f, 1.f) });
-        lights.push_back({ glm::vec3(-1.5f, -1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, .9f, .8f), glm::vec3(.7f, .5f, .4f), glm::vec3(.3f, .2f, .1f) });
-        lights.push_back({ glm::vec3(1.5f, -1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, .9f, .8f), glm::vec3(.7f, .5f, .4f), glm::vec3(.3f, .2f, .1f) });
-    }
 
 
-    bool Scene::compare_lights(PointLight& old_light, PointLight& new_light)
-    {
-        return memcmp(&old_light, &new_light, sizeof(PointLight));
-    }
-
-    bool Scene::compare_lights(LightsList& old_light, LightsList& new_light)
-    {
-        if (old_light.size != new_light.size) return true;
-
-        return memcmp(&old_light.list, &new_light.list, old_light.size * sizeof(PointLight));
-    }
-
-
-
-    AkCamera* Scene::camera(AkDoc* doc) 
-    {
-        AkVisualScene* scene;
-        AkCamera* cam = nullptr;
-        if (doc->scene.visualScene) {
-            scene = (AkVisualScene*)ak_instanceObject(doc->scene.visualScene);
-
-            float cameraView[16];
-            float cameraProjection[16];
-            ak_firstCamera(doc, &cam, cameraView, cameraProjection);
-            if (cam) {
-                cameraEye.View = glm::make_mat4x4(cameraView);
-                cameraEye.Projection = glm::make_mat4x4(cameraProjection);
-            }
-            else if (scene->cameras) {
-                if (scene->cameras->first) {
-                    cam = (AkCamera*)ak_instanceObject(scene->cameras->first->instance);
-                }
-            }
-            if (cam) std::cout << "Camera name: " << cam->name << std::endl; // log
-        }
-        return cam;
-    }
-
-
-    AkDoc* Scene::loadScene(std::string scenePath, std::string sceneName)
-    {
-        primitives.clear();
-
-        scenePath += sceneName;
-        AkDoc* doc;
-        if (ak_load(&doc, scenePath.c_str(), NULL) != AK_OK) {
-            SPDLOG_LOGGER_ERROR(&logger, "Document couldn't be loaded");
-            exit(EXIT_FAILURE);
-        }
-        else {
-            logger.info(print_coord_system(doc->coordSys));
-            logger.info(print_doc_information(doc->inf, doc->unit));
-            logger.info("==============================================================================");
-        }
-
-        AkVisualScene* scene;
+AkCamera* Scene::loadCamera(AkDoc* doc) 
+{
+    AkVisualScene* scene;
+    AkCamera* cam = nullptr;
+    if (doc->scene.visualScene) {
         scene = (AkVisualScene*)ak_instanceObject(doc->scene.visualScene);
-        if (!doc->scene.visualScene) {
-            SPDLOG_LOGGER_ERROR(&logger, "================================== Scene couldnt be loaded! ===============");
-            exit(EXIT_FAILURE);
-        }
-        else {
-            std::string sceneInfo = "======================== Scene name: ";
-            sceneInfo += scene->name;
-            sceneInfo += "========================";
-            SPDLOG_LOGGER_INFO(&logger, sceneInfo);
-        }
 
-        AkNode* node = ak_instanceObjectNode(scene->node);
-        proccess_node(node, primitives);
+        float cameraView[16];
+        float cameraProjection[16];
+        ak_firstCamera(doc, &cam, cameraView, cameraProjection);
+        if (cam) {
+            cameraEye.View = glm::make_mat4x4(cameraView);
+            cameraEye.Projection = glm::make_mat4x4(cameraProjection);
+        }
+        else if (scene->cameras) {
+            if (scene->cameras->first) {
+                cam = (AkCamera*)ak_instanceObject(scene->cameras->first->instance);
+            }
+        }
+        if (cam) std::cout << "Camera name: " << cam->name << std::endl; // log
+    }
+    return cam;
+}
 
-        return doc;
+
+AkDoc* Scene::loadScene(std::string scenePath, std::string sceneName)
+{
+    primitives.clear();
+
+    scenePath += sceneName;
+    AkDoc* doc;
+    if (ak_load(&doc, scenePath.c_str(), NULL) != AK_OK) {
+        logger.error("Document couldn't be loaded");
+        exit(EXIT_FAILURE);
+    }
+    else {
+        logger.info(printCoordSystem(doc->coordSys));
+        logger.info(printDocInformation(doc->inf, doc->unit));
+        logger.info("==============================================================================");
+    }
+
+    AkVisualScene* scene;
+    scene = (AkVisualScene*) ak_instanceObject(doc->scene.visualScene);
+    if (!doc->scene.visualScene) {
+        logger.error("================================== Scene couldnt be loaded! ===============");
+        exit(EXIT_FAILURE);
+    }
+    else {
+        std::string sceneInfo = "======================== Scene name: ";
+        sceneInfo += scene->name ? scene->name : "";
+        sceneInfo += "========================";
+        logger.info(sceneInfo);
+    }
+
+    AkOneWayIterBase* rawMaterialPtr = doc->lib.materials ? doc->lib.materials->chld : nullptr;
+    std::size_t materialCount = doc->lib.materials ? doc->lib.materials->count : 0;
+    for (auto i = 0; i < materialCount; i++, rawMaterialPtr = rawMaterialPtr->next) {
+        materials.insert(
+            { rawMaterialPtr, processMaterial((AkMaterial*) rawMaterialPtr) }
+        );
     }
     
-    Scene::~Scene()
-    {
-        for (auto& primitive : primitives) {
-            //primitive.deletePrograms();
-            //primitive.deletePipeline();
-            //primitive.deleteTexturesAndSamplers();
-        }
+    loadCamera(doc);
+
+    primitives.sendAssets(doc); // dealloc? 
+    AkNode* rootNode = ak_instanceObjectNode(scene->node);
+    proccessNode(rootNode, primitives.primitives, this);
+    primitives.initPrimitives();
+
+    fileListener.reset();
+
+    for (auto& light : sceneLights.lights) {
+        Matrix lightTransform;
+        lightTransform.MV = ((Light*) lightModel.get())->calcMV(light, *this);
+        lightModel->transforms = new Matrix(lightTransform);  //TODO: dealloc needed
     }
 
-    void Scene::allocAll(AkDoc* doc)
-    {
-        bufferViews.clear();
-        textureViews.clear();
-        imageViews.clear();
 
-        // What with and libimages ??
-        int j = 0;
-        FListItem* i = doc->lib.images;
-        if (i) {
-            do {
-                AkImage* img = (AkImage*)i->data;
-                imageViews.insert({ {img, 0} });
-                i = i->next;
-            } while (i);
-            for (auto& u : imageViews) {
-                u.second = j++;
-            }
-        }
+    return doc;
+}
 
-        j = 0;
-        FListItem* t = doc->lib.textures;
-        if (t) {
-            do {
-                AkTexture* tex = (AkTexture*)t->data;
-                textureViews.insert({ {tex, 0} });
-                t = t->next;
-            } while (t);
-            for (auto& u : textureViews) {
-                u.second = j++;
-            }
-        }
 
-        j = 0;
-        FListItem* b = (FListItem*)doc->lib.buffers;
-        if (b) {
-            do {
-                AkBuffer* buf = (AkBuffer*)b->data;
-                bufferViews.insert({ {buf, 0} });
-                b = b->next;
-            } while (b);
-            for (auto& u : bufferViews) {
-                u.second = j++;
-            }
-        }
+void FileListener::notify() {
+    fileChanged = true;
+    logger.info("fileChanged");
+}
+
+void FileListener::reset() {
+    fileChanged = false;
+}
+
+
+bool Scene::fileChanged()
+{
+    return fileListener.fileChanged;
+}
+    
+Scene::~Scene()
+{
+    for (auto& primitive : primitives.primitives) {
+        myGui.unsubscribeToView(*static_cast<GUIMatrix*>(primitive.transforms));
     }
-    GLuint* Scene::parseBuffors()
-    {
-        //  glGenVertexArrays(1, &vao);
-         // glBindVertexArray(vao);
 
-        GLuint* docDataBuffer = (GLuint*)calloc(bufferViews.size(), sizeof(GLuint));
-        glCreateBuffers((GLsizei)bufferViews.size(), docDataBuffer);
-        for (auto& buffer : bufferViews) {
-            unsigned int i = bufferViews[buffer.first];
-            glNamedBufferData(docDataBuffer[i], ((AkBuffer*)buffer.first)->length, ((AkBuffer*)buffer.first)->data, GL_STATIC_DRAW);
-        }
-        return docDataBuffer;
+    clear();
+    for (auto& primitive : primitives.primitives) {
+        //primitive.deletePrograms();
+        //primitive.deletePipeline();
+        //primitive.deleteTexturesAndSamplers();
     }
+    skySphere->shaders.deletePipeline();
+    cloudCube->shaders.deletePipeline();
+    lightModel->shaders.deletePipeline();
+}
+
+
+
+void Primitives::sendAssets(AkDoc* doc)
+{
+    //alloc<AkImage>(doc, this->primitives.imageViews);
+    alloc<AkBuffer>(doc, bufferViews);
+    //alloc<AkTexture>(doc, this->primitives.textureViews);
+
+    docDataBuffer = parseBuffors();
+}
+
+GLuint* Primitives::parseBuffors()
+{
+    // no cast, no sizeof, checkif if memory was references is not required
+    GLuint* parsedBufferRef = new GLuint[ bufferViews.size() ];
+    glCreateBuffers((GLsizei) bufferViews.size(), parsedBufferRef);
+    for (auto& buffer : bufferViews) {
+        unsigned int i = bufferViews[buffer.first];
+        glNamedBufferData(parsedBufferRef[i], ((AkBuffer*)buffer.first)->length, ((AkBuffer*)buffer.first)->data, GL_STATIC_DRAW);
+    }
+
+    return parsedBufferRef;
+}
 
 
 /* ====================================== */
@@ -576,11 +534,11 @@ void Light::loadMesh()
     std::string scene_path = "res/models/";
     scene_path += "lamp.gltf";
     if (ak_load(&doc, scene_path.c_str(), NULL) != AK_OK) {
-        SPDLOG_LOGGER_ERROR(&logger, "Light mesh couldn't be loaded\n");
+        logger.error("Light mesh couldn't be loaded\n");
         return;
     }
     if (!doc->scene.visualScene) {
-        SPDLOG_LOGGER_ERROR(&logger, "Light mesh couldn't be loaded\n");
+        logger.error("Light mesh couldn't be loaded\n");
         return;
     }
 
@@ -598,36 +556,30 @@ void Light::loadMesh()
         }
     }
     allocAll(doc);
-    docDataBuffer = parseBuffors();
+    allAssets.docDataBuffer = parseBuffors();
 }
 
 
-void Light::draw(
-    GLuint& lights_buffer,
-    std::map <void*, unsigned int>& bufferViews,
-    GLuint* docDataBuffer,
-    glm::vec3& eye,
-    glm::mat4& MVP,
-    glm::mat4& Projection)
+void Light::draw(Scene& scene)
 {
-    bindVertexArray();
-    GLuint vcolLocation = glGetAttribLocation(programs[VERTEX], "vCol");
+    shaders.bindVertexArray();
+    GLuint vcolLocation = glGetAttribLocation(shaders.programs[VERTEX], "vCol");
     if (vcolLocation != 0xFFFFFFFF) {
-        glEnableVertexArrayAttrib(vao, vcolLocation);
+        glEnableVertexArrayAttrib(shaders.vao, vcolLocation);
     }
-    if (normalsBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(vao, normalsBindingLocation);
-    if (textureBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(vao, textureBindingLocation);
-    glBindVertexArray(vao);
-    glBindProgramPipeline(pipeline);
+    if (shaders.normalsBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(shaders.vao, shaders.normalsBindingLocation);
+    if (shaders.textureBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(shaders.vao, shaders.textureBindingLocation);
+    //glBindVertexArray(shaders.vao);
+    glBindProgramPipeline(shaders.pipeline);
 
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][0], 1, GL_FALSE, glm::value_ptr(MVP));
+    shaders.bindUniform({ {{&transforms->MV, &scene.cameraEye.Projection}} });
  
-    bindVertexBuffer(this->bufferViews, this->docDataBuffer);
-    bindTextures();
+    shaders.bindVertexBuffer(*this->allAssets.bufferViews, this->allAssets.docDataBuffer);
+    material.bindTextures();
 
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-    glDrawElements(GL_TRIANGLES, verticleIndeciesSize, GL_UNSIGNED_INT, verticleIndecies);
+    glDrawElements(GL_TRIANGLES, allAssets.verticleIndeciesSize, GL_UNSIGNED_INT, allAssets.verticleIndecies);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 }
 
@@ -642,11 +594,11 @@ void Environment::loadMesh()
     scene_path += "env_sphere.gltf";
 
     if (ak_load(&doc, scene_path.c_str(), NULL) != AK_OK) {
-        SPDLOG_LOGGER_ERROR(&logger, "Environment mesh couldn't be loaded\n");
+        logger.error("Environment mesh couldn't be loaded\n");
         return;
     }
     if (!doc->scene.visualScene) {
-        SPDLOG_LOGGER_ERROR(&logger, "Environment mesh couldn't be loaded\n");
+        logger.error("Environment mesh couldn't be loaded\n");
         return;
     }
 
@@ -660,12 +612,11 @@ void Environment::loadMesh()
         if ((AkGeometryType)geometry->gdata->type) {
             if (mesh) {
                 processMesh(mesh->primitive);
-                allocUnique();
             }
         }
     }
     allocAll(doc);
-    docDataBuffer = parseBuffors();
+    allAssets.docDataBuffer = parseBuffors();
 
     glCreateTextures(GL_TEXTURE_2D, 1, &skybox);
     int width, height, comp;
@@ -686,32 +637,23 @@ void Environment::loadMesh()
     glDeleteTextures(1, &skybox);
 */
 
-void Environment::draw(
-    GLuint& lights_buffer,
-    std::map <void*, unsigned int>& bufferViews,
-    GLuint* docDataBuffer,
-    glm::vec3& eye,
-    glm::mat4& MVP,
-    glm::mat4& Projection)
+void Environment::draw(Scene& scene)
 {
-    bindVertexArray();
-    if(normalsBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(vao, normalsBindingLocation);
-    glBindVertexArray(vao);
-    glBindProgramPipeline(pipeline);
+    shaders.bindVertexArray();
+    if(shaders.normalsBindingLocation != 0xFFFFFFFF) glDisableVertexArrayAttrib(shaders.vao, shaders.normalsBindingLocation);
+    //glBindVertexArray(shaders.vao);
+    glBindProgramPipeline(shaders.pipeline);
 
+    shaders.bindUniform({ {{&transforms->MV, &scene.cameraEye.Projection}} });
 
-    glm::mat4 Model = glm::scale(glm::mat4(1.0f), glm::vec3(2.f));
-    glm::mat4 envMVP = MVP * Model * localTransform;
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][0], 1, GL_FALSE, glm::value_ptr(envMVP));
-
-    bindVertexBuffer(this->bufferViews, this->docDataBuffer);
-    bindTextures();
+    shaders.bindVertexBuffer(*this->allAssets.bufferViews, this->allAssets.docDataBuffer);
+    material.bindTextures();
 
     glBindSampler(0, env_sampler);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, skybox);
 
-    glDrawElements(GL_TRIANGLES, verticleIndeciesSize, GL_UNSIGNED_INT, verticleIndecies);
+    glDrawElements(GL_TRIANGLES, allAssets.verticleIndeciesSize, GL_UNSIGNED_INT, allAssets.verticleIndecies);
 }
 
 
@@ -742,41 +684,173 @@ void Cloud::loadMesh()
         if ((AkGeometryType)geometry->gdata->type) {
             if (mesh) {
                 processMesh(mesh->primitive);
-                //allocUnique();
             };
         }
     }
     allocAll(doc);
-    docDataBuffer = parseBuffors();
+    allAssets.docDataBuffer = parseBuffors();
 }
 
 
-void Cloud::draw(
-    GLuint& lights_buffer,
-    std::map <void*, unsigned int>& bufferViews,
-    GLuint* docDataBuffer,
-    glm::vec3& eye,
-    glm::mat4& MVP,
-    glm::mat4& Projection)
+void Cloud::draw(Scene& scene)
 {
-    bindVertexArray();
-    glBindVertexArray(vao);
-    glBindProgramPipeline(pipeline);
+    shaders.bindVertexArray();
+    //glBindVertexArray(shaders.vao);
+    glBindProgramPipeline(shaders.pipeline);
 
-    glProgramUniform1f(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][0], g);
-    glProgramUniform3fv(programs[FRAGMENT], bindingLocationIndecies[FRAGMENT][1], 1, glm::value_ptr(eye));
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, lights_buffer);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, scene.sceneLights.lightsBuffer);
 
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][0], 1, GL_FALSE, glm::value_ptr(MVP));
-    glProgramUniformMatrix4fv(programs[VERTEX], bindingLocationIndecies[VERTEX][1], 1, GL_FALSE, glm::value_ptr(Projection));
+    shaders.bindUniform({ {
+        {&transforms->MV, &scene.cameraEye.Projection},
+        {&g, &scene.cameraEye.eye, &transforms->inverseMV}
+    } });
 
-    bindVertexBuffer(this->bufferViews, this->docDataBuffer);
-    bindTextures();
+    shaders.bindVertexBuffer(*this->allAssets.bufferViews, this->allAssets.docDataBuffer);
+    material.bindTextures();
 
-     glEnable(GL_CULL_FACE);
+    glEnable(GL_CULL_FACE);
     glEnable(GL_BLEND);
-    glDrawElements(GL_TRIANGLES, verticleIndeciesSize, GL_UNSIGNED_INT, verticleIndecies);
+    glDrawElements(GL_TRIANGLES, allAssets.verticleIndeciesSize, GL_UNSIGNED_INT, allAssets.verticleIndecies);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+}
+
+
+/* ================================================ */
+
+
+void SceneLights::updateLights (GUI& myGui) {
+    if (myGui.getLightsSize() != lightDataSize) {
+        if (myGui.getLightsSize() > lightDataSize) {
+            lightDataSize = myGui.getLightsSize();
+            int lightsBufferSize = (int)sizeof(PointLight) * lights.size();
+            glNamedBufferData(lightsBuffer, sizeof(LightsList) + lightsBufferSize, NULL, GL_DYNAMIC_DRAW);
+        }
+        lightDataSize = myGui.getLightsSize();
+        int lightsBufferSize = (int)sizeof(PointLight) * lights.size();
+        glNamedBufferSubData(lightsBuffer, offsetof(LightsList, list), lightsBufferSize, lights.data());
+        glNamedBufferSubData(lightsBuffer, offsetof(LightsList, size), sizeof(unsigned int), &lightDataSize);
+    }
+    PointLight newLight = myGui.getLight();
+    if (compareLights(lights.data()[myGui.lightId], newLight)) {
+        lights.data()[myGui.lightId] = newLight;
+        LightsList* ptr = (LightsList*)glMapNamedBuffer(lightsBuffer, GL_WRITE_ONLY);
+        memcpy_s((void*)&ptr->list[myGui.lightId], sizeof(PointLight), &newLight, sizeof(PointLight));
+        glUnmapNamedBuffer(lightsBuffer);
+        myGui.updateLight();
+    }
+}
+
+void SceneLights::initLights() {
+    lights.clear();
+    lights.push_back({ glm::vec3(1.5f, 1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, 1.f, 1.f), glm::vec3(1.f, 1.f, 1.f), glm::vec3(1.f, 1.f, 1.f) });
+    lights.push_back({ glm::vec3(-1.5f, -1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, .9f, .8f), glm::vec3(.7f, .5f, .4f), glm::vec3(.3f, .2f, .1f) });
+    lights.push_back({ glm::vec3(1.5f, -1.5f, 1.5f), 0.1f, 0.5f, 0.5f, glm::vec3(1.f, .9f, .8f), glm::vec3(.7f, .5f, .4f), glm::vec3(.3f, .2f, .1f) });
+}
+
+
+bool SceneLights::compareLights(PointLight& old_light, PointLight& new_light)
+{
+    return memcmp(&old_light, &new_light, sizeof(PointLight));
+}
+
+bool SceneLights::compareLights(LightsList& old_light, LightsList& new_light)
+{
+    if (old_light.size != new_light.size) return true;
+
+    return memcmp(&old_light.list, &new_light.list, old_light.size * sizeof(PointLight));
+}
+
+
+SceneLights::SceneLights() {
+    glGenBuffers(1, &lightsBuffer);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, lightsBuffer);
+
+    initLights();
+    int lightsBufferSize = (int)sizeof(PointLight) * lights.size();
+    lightDataSize = (unsigned int)lights.size();
+
+    glNamedBufferData(lightsBuffer, sizeof(LightsList) + lightsBufferSize, NULL, GL_DYNAMIC_DRAW);
+    glNamedBufferSubData(lightsBuffer, offsetof(LightsList, list), lightsBufferSize, lights.data());
+    glNamedBufferSubData(lightsBuffer, offsetof(LightsList, size), sizeof(unsigned int), &lightDataSize);
+}
+
+SceneLights::~SceneLights() {
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+    glDeleteBuffers(1, &lightsBuffer);
+}
+
+
+glm::mat4 Light::calcMV(PointLight& light, Scene& scenes) {
+    glm::mat4x4 View =
+        glm::translate(transforms->localTransform, light.position);
+    glm::mat4 Model = glm::scale(glm::mat4(1.0f), glm::vec3(.2f));
+    glm::mat4 LookAt = myGui.getLookAt();
+    glm::mat4 transforms = LookAt * View * Model;
+    return transforms;
+}
+
+void SceneLights::notify() {
+    updateLights(myGui);
+}
+
+void Scene::draw() 
+{
+    skySphere->draw(*this);
+
+    for (auto& primitive : primitives.primitives) {
+        primitive.draw(*this);
+    }
+
+    for (auto& light : sceneLights.lights) {
+        lightModel->transforms->MV = ((Light*)lightModel.get())->calcMV(light, *this);
+        lightModel->draw(*this);
+    }
+
+    cloudCube->draw(*this);
+}
+
+Scene::Scene(GUI& gui, WindowInfo& windowConfig)
+{
+    lightModel = Light::createDrawable(this);
+    skySphere = Environment::createDrawable(this);
+    cloudCube = Cloud::createDrawable(this);
+
+    myGui.subscribeToView(*static_cast<GUIMatrix*>(cloudCube->transforms));
+    myGui.subscribeToEye(*static_cast<GUIMatrix*>(skySphere->transforms));
+
+    myGui.lightsData = &sceneLights.lights;
+    cameraEye.Projection = myGui.getProjection(windowConfig.width, windowConfig.height);
+    cameraEye.imageDimension = glm::vec2(windowConfig.width, windowConfig.height);
+    myGui.lightsData.subscribe(sceneLights);
+    myGui.g.subscribe(*((Cloud*)cloudCube.get()));
+    myGui.subscribeToEye(cameraEye);
+    myGui.subscribeToLight(sceneLights);
+    myGui.selectedSceneFile.subscribe(fileListener);
+}
+
+void Scene::clear()
+{
+    glBindProgramPipeline(0); // TO DO: delete
+
+    for (auto& primitive : primitives.primitives) {
+        primitive.material.deleteTexturesAndSamplers();
+        primitive.shaders.deletePipeline();
+        //if (primitive.transforms) delete primitive.transforms;
+    }
+    //if(cloudCube->transforms) delete cloudCube->transforms;
+    //if(skySphere->transforms) delete skySphere->transforms;
+    //if (lightModel->transforms) delete lightModel->transforms;
+    //TODO: dealloc of light matrix
+
+    glDeleteBuffers((GLsizei) primitives.bufferViews.size(), primitives.docDataBuffer);
+    if (primitives.docDataBuffer) delete[] primitives.docDataBuffer;
+
+    for (auto& primitive : primitives.primitives) {
+        for (int i = VERTEX; i <= GEOMETRY; i++) {
+            if (primitive.shaders.bindingLocationIndecies[i]) delete[] primitive.shaders.bindingLocationIndecies[i];
+            if (primitive.shaders.bindingTypes[i]) delete[] primitive.shaders.bindingTypes[i];
+        } // shaders - delete that
+    }
 }

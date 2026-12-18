@@ -8,18 +8,18 @@ namespace fs = std::filesystem;
 extern std::shared_ptr<debug::BufferLogger> bufferLogger;
 
 
-PointLight* ConfigContext::getLightsData() 
+PointLight* GUI::getLightsData() 
 {
-    return lightsData->data();
+    return lightsData.get()->data();
 }
 
-std::size_t ConfigContext::getLightsSize()
+std::size_t GUI::getLightsSize()
 {
-    return lightsData->size();
+    return lightsData.get()->size();
 }
 
 
-PointLight ConfigContext::getLight()
+PointLight GUI::getLight()
 {
     glm::vec3 ambient{ lightAmbient[0], lightAmbient[1], lightAmbient[2] };
     glm::vec3 diffuse{ lightDiffuse[0], lightDiffuse[1], lightDiffuse[2] };
@@ -29,7 +29,7 @@ PointLight ConfigContext::getLight()
     return { position, c, l, q, ambient, diffuse, specular };
 }
 
-void ConfigContext::updateLight() 
+void GUI::updateLight() 
 {
     auto& light = getLightsData()[lightId];
     light.ambient = { lightAmbient[0], lightAmbient[1], lightAmbient[2] };
@@ -39,18 +39,18 @@ void ConfigContext::updateLight()
 }
 
 
-glm::vec3 ConfigContext::getTranslate()
+glm::vec3 GUI::getTranslate()
 {
     return  glm::vec3{ xTranslate * 0.02, yTranslate * 0.02, zTranslate * 0.02 };
 }
 
-glm::vec3 ConfigContext::getRotate()
+glm::vec3 GUI::getRotate()
 {
     return glm::vec3{ 3.14 * xRotate / 180, 3.14 * yRotate / 180, 0.f };
 }
 
 
-glm::vec3 ConfigContext::getView()
+glm::vec3 GUI::getView()
 {
     float r{ 0.1f * this->viewDistance };
     float phi{ this->viewPhi };
@@ -61,7 +61,7 @@ glm::vec3 ConfigContext::getView()
 }
 
 
-glm::mat4 ConfigContext::getLookAt()
+glm::mat4 GUI::getLookAt()
 {
     float theta{ this->viewTheta };
     glm::vec3 eye{ getView() };
@@ -75,33 +75,33 @@ glm::mat4 ConfigContext::getLookAt()
 }
 
 
-glm::mat4 ConfigContext::getProjection(int width, int height) 
+glm::mat4 GUI::getProjection(int width, int height) 
 {
-    return glm::perspectiveFov((float)3.14 * fov / 180, (float)width, (float)height, zNear, zFar);
+    return glm::perspectiveFov((float)3.14 * fov / 180, (float)width, (float)height, (float)zNear, (float) zFar);
 }
 
 
-std::string ConfigContext::getModelPath() 
+std::string GUI::getModelPath() 
 {
     //std::cout << fileSelection.substr(0, fileSelection.find_last_of("/")+1).c_str() << std::endl;
-    return fileSelection.substr(0, fileSelection.find_last_of("/")+1);
+    return selectedSceneFile.get().substr(0, selectedSceneFile.get().find_last_of("/") + 1);
 }
 
 
-std::string ConfigContext::getModelName() 
+std::string GUI::getModelName() 
 {
     //std::cout << "model name: " << fileSelection.substr(fileSelection.find_last_of("/")+1).c_str() << std::endl;
-    return fileSelection.substr(fileSelection.find_last_of("/")+1);
+    return selectedSceneFile.get().substr(selectedSceneFile.get().find_last_of("/")+1);
 }
 
 
 
 
-void folder_content(
+void folderContent(
     std::string& path, 
     std::vector<std::string>& content, 
     int& i, 
-    std::string& selected,
+    Object<std::string>& selected,
     std::string& extension)
 {
     for (const auto& entry : fs::directory_iterator(path)) {
@@ -111,7 +111,10 @@ void folder_content(
                 std::string filePath = entry.path().generic_string();
                 content.push_back(filePath);
 
-                if(ImGui::Selectable(fileName.c_str(), content.at(content.size() - 1) == selected)) selected = filePath;
+                if (ImGui::Selectable(fileName.c_str(), content.at(content.size() - 1) == selected.get())) {
+                    selected.get() = filePath;
+                    selected.notifyAll();
+                }
                 ImGui::SameLine(200); ImGui::Text(filePath.c_str());
             }
         }
@@ -119,7 +122,7 @@ void folder_content(
             std::string subpath = entry.path().generic_string();
 
             if (ImGui::TreeNode((void*)(intptr_t)i, entry.path().filename().generic_string().c_str())){
-                folder_content(subpath, content, i, selected, extension);
+                folderContent(subpath, content, i, selected, extension);
                 ImGui::TreePop();
             }
             i++;
@@ -127,32 +130,31 @@ void folder_content(
     }
 }
 
-void drawLeftPanel(ImGuiIO& io, ConfigContext& config) 
+void GUI::drawLeftPanel(ImGuiIO& io) 
 {
     static bool show_shader_dialog{ false };
     static bool selected[3] = { false, false, false };
     //static std::string selected2 = 0;
-    static std::string shaderSelection;
-    static std::string lastShaderSelection;
+    static Object<std::string> shaderSelection{ std::string() };
+    static Object<std::string> lastShaderSelection{std::string()};
     static char* fileText[1] = { nullptr };
 
 
     if (ImGui::Begin("Control")) {
-        config.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) ? true : false;
+        workSpaceFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) ? true : false;
 
         ImGuiTabBarFlags tab_bar_flags = ImGuiTabBarFlags_None;
 
         if (ImGui::BeginTabBar("LeftPanelBar", tab_bar_flags)) {
             if (ImGui::BeginTabItem("Config")) {
-       
-                ImGui::SliderFloat("g const", &config.g, -0.99999f, 0.99999f, "ratio = %.3f");
+                if (ImGui::SliderFloat("g const", &g.get(), - 0.99999f, 0.99999f, "ratio = %.3f")) {
+                    g.notifyAll();
+                }
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Debug")) {
                 ImGui::SetNextItemOpen(true, ImGuiCond_Once);
                 if (ImGui::TreeNode("Debug info")) {
-                   // int wrap_width = 400;
-                   // ImDrawList* draw_list = ImGui::GetWindowDrawList();
 
                     unsigned int lines = 20;
                     float scroll_x = ImGui::GetScrollX();
@@ -161,14 +163,7 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
                     ImVec2 scrolling_child_size = ImVec2(0, ImGui::GetFrameHeightWithSpacing() * lines + 30);
                     ImGui::BeginChild("scrolling", scrolling_child_size, 0, ImGuiWindowFlags_HorizontalScrollbar);
-
-                    //ImVec2 pos = ImGui::GetCursorScreenPos();
-                    //ImVec2 marker_min = ImVec2(pos.x + wrap_width, pos.y);
-                    //ImVec2 marker_max = ImVec2(pos.x + wrap_width + 10, pos.y + ImGui::GetTextLineHeight());
-                    //ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + wrap_width);
-                    ImGui::Text(bufferLogger->getBuffer().c_str(), scroll_x - 20, scroll_max_x);// wrap_width);
-                    //draw_list->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(255, 255, 0, 255));
-                    //ImGui::PopTextWrapPos();
+                    ImGui::Text(bufferLogger->getBuffer().c_str(), scroll_x - 20, scroll_max_x);
 
                     ImGui::EndChild();
                     ImGui::PopStyleVar(2);
@@ -225,13 +220,13 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
             if (ImGui::BeginTabItem("Scene")) {
                 ImGui::SetNextItemOpen(true);
                 if (ImGui::TreeNode("Scenes")) {
-                    //if (config.directory) {
+                    //if (directory) {
                     int i = 0;
                     std::string path = "res/models/";
                     std::vector<std::string> tree;
                     std::string extension = ".gltf";
 
-                    folder_content(path, tree, i, config.fileSelection, extension);
+                    folderContent(path, tree, i, selectedSceneFile, extension);
                     // }
                     ImGui::Separator();
                     ImGui::TreePop();
@@ -243,58 +238,78 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
                     std::vector<std::string> tree2;
                     std::string extension2{ ".glsl" };
 
-                    folder_content(path2, tree2, j, shaderSelection, extension2);
+                    folderContent(path2, tree2, j, shaderSelection, extension2);
                     ImGui::TreePop();
                 }
 
-                    show_shader_dialog = !shaderSelection.empty();
+                    show_shader_dialog = !shaderSelection.get().empty();
 
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Lights")) {
               
-                for (int i = 0; i < config.getLightsSize(); i++) {
+                for (int i = 0; i < getLightsSize(); i++) {
                     std::string text = "Light " + std::to_string(i);
-                    if(ImGui::Selectable(text.c_str(), i == config.lightId)) config.lightId = i;
+                    if (ImGui::Selectable(text.c_str(), i == lightId)) {
+                        lightId = i;
+                        lightId.notifyAll();
+                    }
                 }
                 ImGui::Separator();
-                if(ImGui::Button("Add Light")) config.lightsData->emplace_back(PointLight()); 
+                if (ImGui::Button("Add Light")) {
+                    lightsData.get()->emplace_back(PointLight());
+                    lightsData.notifyAll();
+                }
                 ImGui::SameLine(300); 
                 if (ImGui::Button("Delete Light")) {
-                    if (config.lightsData->size() > 0) {
-                        config.lightsData->erase(config.lightsData->begin() + config.lightId);
+                    if (lightsData.get()->size() > 0) {
+                        lightsData.get()->erase(lightsData.get()->begin() + lightId);
+                        lightsData.notifyAll();
                     }
                 }
                 ImGui::EndTabItem();
                 ImGui::Separator();
 
-                auto& light = config.getLightsData()[config.lightId];
-                glm::vec3 ambient{ light.ambient };
-                glm::vec3 diffuse{ light.diffuse };
-                glm::vec3 specular{ light.specular };
-                glm::vec3 position{ light.position };
-                config.lightAmbient[0] = ambient.x;
-                config.lightAmbient[1] = ambient.y;
-                config.lightAmbient[2] = ambient.z;
-                config.lightDiffuse[0] = diffuse.x;
-                config.lightDiffuse[1] = diffuse.y;
-                config.lightDiffuse[2] = diffuse.z;
-                config.lightSpecular[0] = specular.x;
-                config.lightSpecular[1] = specular.y;
-                config.lightSpecular[2] = specular.z;
-                config.position[0] = position.x;
-                config.position[1] = position.y;
-                config.position[2] = position.z;
+                auto& light = getLightsData()[lightId];
+                
+                float* ambient{ static_cast<float*>(glm::value_ptr(light.ambient)) };
+                float* diffuse{ static_cast<float*>(glm::value_ptr(light.diffuse)) };
+                float* specular{ static_cast<float*>(glm::value_ptr(light.specular)) };
+                float* position{ static_cast<float*>(glm::value_ptr(light.position)) };
+                for (int i = 0; i < 3; i++) {
+                    lightAmbient[i] = ambient[i];
+                    lightDiffuse[i] = diffuse[i];
+                    lightSpecular[i] = specular[i];
+                    this->position[i] = position[i];
+                }
 
-                ImGui::ColorEdit3("ambient light", config.lightAmbient);
-                ImGui::ColorEdit3("diffuse light", config.lightDiffuse);
-                ImGui::ColorEdit3("specular light", config.lightSpecular);
-                ImGui::SliderFloat("const", &config.c, 0.0f, 1.0f);
-                ImGui::SliderFloat("linear", &config.l, 0.0f, 1.0f);
-                ImGui::SliderFloat("quad", &config.q, 0.0f, 1.0f);
-                ImGui::SliderFloat("x", &config.position[0], -1.0f, 1.0f);
-                ImGui::SliderFloat("y", &config.position[1], -1.0f, 1.0f);
-                ImGui::SliderFloat("z", &config.position[2], -1.0f, 1.0f);
+                if (ImGui::ColorEdit3("ambient light", &lightAmbient.get())) {
+                    lightAmbient.notifyAll();
+                };
+                if (ImGui::ColorEdit3("diffuse light", &lightDiffuse.get())) {
+                    lightDiffuse.notifyAll();
+                };
+                if (ImGui::ColorEdit3("specular light", &lightSpecular.get())) {
+                    lightSpecular.notifyAll();
+                };
+                if (ImGui::SliderFloat("const", &c.get(), 0.0f, 1.0f)) {
+                    c.notifyAll();
+                };
+                if (ImGui::SliderFloat("linear", &l.get(), 0.0f, 1.0f)) {
+                    l.notifyAll();
+                };
+                if (ImGui::SliderFloat("quad", &q.get(), 0.0f, 1.0f)) {
+                    q.notifyAll();
+                };
+                if (ImGui::SliderFloat("x", &this->position[0], -1.0f, 1.0f)) {
+                    this->position.notifyAll();
+                };
+                if (ImGui::SliderFloat("y", &this->position[1], -1.0f, 1.0f)) {
+                    this->position.notifyAll();
+                };
+                if (ImGui::SliderFloat("z", &this->position[2], -1.0f, 1.0f)) {
+                    this->position.notifyAll();
+                };
 
             }
             ImGui::EndTabBar();
@@ -307,9 +322,9 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
 
         static char text[2*4096] = {'\0'};
         
-        if (shaderSelection != lastShaderSelection) {
+        if (shaderSelection.get() != lastShaderSelection.get()) {
             if (*fileText) free(*fileText);
-            *fileText = read_file(shaderSelection.c_str());
+            *fileText = readFile(shaderSelection.get().c_str());
             if (*fileText) strcpy(text, *fileText);
             lastShaderSelection = shaderSelection;
         }
@@ -332,7 +347,7 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
 
             if (ImGui::Button("OK", ImVec2(120, 0))) {
                 FILE* fs;
-                fopen_s(&fs, shaderSelection.c_str(), "wb");
+                fopen_s(&fs, shaderSelection.get().c_str(), "wb");
                 unsigned int bufferSize = strlen(text);
                 if (fs && bufferSize) {
                     fwrite(text, 1, bufferSize, fs);
@@ -352,34 +367,129 @@ void drawLeftPanel(ImGuiIO& io, ConfigContext& config)
 
         ImGui::End();
         if (!show_shader_dialog) {
-            shaderSelection.clear();
+            shaderSelection.get().clear();
             if (*fileText) free(*fileText);
         }
     }
 }
 
-void drawRightPanel(ImGuiIO& io, ConfigContext &config) 
+void GUI::drawRightPanel(ImGuiIO& io)
 {
     if (ImGui::Begin("View")) {
         
         ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
-        ImGui::Text("Far plane:"); ImGui::SliderFloat("Fp", &config.zFar, 0.1f, 200.0f);
-        ImGui::Text("Near plane:"); ImGui::SliderFloat("Np", &config.zNear, 0.0001f, 10.0f);
-        ImGui::Text("fov:"); ImGui::SliderInt("fov", &config.fov, 10, 120);
+        ImGui::Text("Far plane:"); 
+        if (ImGui::SliderFloat("Fp", &zFar.get(), 0.1f, 200.0f)) {
+            zFar.notifyAll();
+        }
+        ImGui::Text("Near plane:"); 
+        if (ImGui::SliderFloat("Np", &zNear.get(), 0.0001f, 10.0f)) {
+            zNear.notifyAll();
+        }
+        ImGui::Text("fov:"); 
+        if (ImGui::SliderInt("fov", &fov.get(), 10, 120)) {
+            fov.notifyAll();
+        }
         ImGui::Separator();
 
-        ImGui::SliderInt("Translation X", &config.xTranslate, -100, 100);
-        ImGui::SliderInt("Translation Y", &config.yTranslate, -100, 100);
-        ImGui::SliderInt("Translation Z", &config.zTranslate, -100, 100);
-        ImGui::SliderInt("Rotation X", &config.xRotate, 0, 360);
-        ImGui::SliderInt("Rotation Y", &config.yRotate, 0, 360);
-        ImGui::SliderFloat("Camera distance", &config.viewDistance, 0, 360);
-        ImGui::SliderAngle("Camera phi", &config.viewPhi, 0, 360);
-        ImGui::SliderAngle("Camera theta", &config.viewTheta, 0, 360);
+        if(ImGui::SliderInt("Translation X", &xTranslate.get(), -100, 100)) xTranslate.notifyAll();
+        if(ImGui::SliderInt("Translation Y", &yTranslate.get(), -100, 100)) yTranslate.notifyAll();
+        if (ImGui::SliderInt("Translation Z", &zTranslate.get(), -100, 100)) zTranslate.notifyAll();
+        if (ImGui::SliderInt("Rotation X", &xRotate.get(), 0, 360)) xRotate.notifyAll();
+        if (ImGui::SliderInt("Rotation Y", &yRotate.get(), 0, 360)) yRotate.notifyAll();
+        if (ImGui::SliderFloat("Camera distance", &viewDistance.get(), 0, 360)) viewDistance.notifyAll();
+        if (ImGui::SliderAngle("Camera phi", &viewPhi.get(), 0, 360)) viewPhi.notifyAll();
+        if (ImGui::SliderAngle("Camera theta", &viewTheta.get(), 0, 360)) viewTheta.notifyAll();
         ImGui::Separator();
 
         ImGui::Button("Save Image");
         ImGui::SameLine(); ImGui::Button("Save Clip");
         ImGui::End();
     }
+}
+
+
+GUI::GUI(std::string selectedSceneFile) : selectedSceneFile{ selectedSceneFile } {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    configureGUI();
+};
+
+void GUI::deleteImGui() {
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+}
+
+ImGuiIO& GUI::getIO() {
+    return ImGui::GetIO();
+}
+
+
+void GUI::draw() {
+    ImGuiIO& io = getIO();
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+
+    drawLeftPanel(io);
+    drawRightPanel(io);
+
+    ImGui::Render();
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void GUI::addToWindow(GLFWwindow* window){
+    const char* GLSLVersion{ "#version 450" };
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init(GLSLVersion);
+}
+
+void GUI::configureGUI() {
+    ImGuiIO& io = getIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+    ImGui::StyleColorsDark();
+}
+
+void GUI::subscribeToView(Observer& observer) {
+    xTranslate.subscribe(observer);
+    yTranslate.subscribe(observer);
+    zTranslate.subscribe(observer);
+    xRotate.subscribe(observer);
+    yRotate.subscribe(observer);
+    viewDistance.subscribe(observer);
+    viewPhi.subscribe(observer);
+    viewTheta.subscribe(observer);
+}
+
+void GUI::unsubscribeToView(Observer& observer)
+{
+    xTranslate.unsubscribe(observer);
+    yTranslate.unsubscribe(observer);
+    zTranslate.unsubscribe(observer);
+    xRotate.unsubscribe(observer);
+    yRotate.unsubscribe(observer);
+    viewDistance.unsubscribe(observer);
+    viewPhi.unsubscribe(observer);
+    viewTheta.unsubscribe(observer);
+}
+
+void GUI::subscribeToEye(Observer& observer) {
+    viewDistance.subscribe(observer);
+    viewPhi.subscribe(observer);
+    viewTheta.subscribe(observer);
+    zFar.subscribe(observer);
+    zNear.subscribe(observer);
+    fov.subscribe(observer);
+}
+
+void GUI::subscribeToLight(Observer& observer)
+{
+    position.subscribe(observer);
+    lightId.subscribe(observer);
+    lightAmbient.subscribe(observer);
+    lightDiffuse.subscribe(observer);
+    lightSpecular.subscribe(observer);
 }

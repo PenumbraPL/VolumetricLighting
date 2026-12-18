@@ -7,7 +7,7 @@
 extern spdlog::logger logger;
 
 
-void initialize_GLEW(void)
+void initializeGLEW(void)
 {
     GLenum err{ glewInit() };
     if (GLEW_OK != err) {
@@ -48,8 +48,7 @@ void initialize_GLEW(void)
 }
 
 
-
-GLuint wrap_mode(AkWrapMode& wrap) {
+GLuint wrapMode(AkWrapMode& wrap) {
     GLuint wrap_m = GL_REPEAT;
     switch (wrap) {
     case AK_WRAP_MODE_WRAP:         wrap_m = GL_REPEAT; break;
@@ -62,17 +61,16 @@ GLuint wrap_mode(AkWrapMode& wrap) {
 }
 
 
-void set_up_color(
+void setUpColor(
     AkColorDesc* colordesc,
-    AkMeshPrimitive* prim,
-    Drawable& primitive,
+    Material& material,
     enum TextureType type,
-    ConfigContext& panelConfig)
+    GUI& panelConfig)
 {
-    GLuint* sampler = &primitive.samplers[type];
-    GLuint* texture = &primitive.textures[type];
-    GLuint* texturesType = &primitive.texturesType[type];
-    glm::vec4* colors = &primitive.colors[type];
+    GLuint* sampler = &material.samplers[type];
+    GLuint* texture = &material.textures[type];
+    GLuint* texturesType = &material.texturesType[type];
+    glm::vec4* colors = &material.colors[type];
 
     if (colordesc) {
         if (colordesc->texture) {
@@ -95,9 +93,9 @@ void set_up_color(
                 case AKT_SAMPLER_DEPTH: texture_type = GL_TEXTURE_2D; break;
                     break;
                 }
-                wrap_t = wrap_mode(samp->wrapT);
-                wrap_s = wrap_mode(samp->wrapS);
-                wrap_p = wrap_mode(samp->wrapP);
+                wrap_t = wrapMode(samp->wrapT);
+                wrap_s = wrapMode(samp->wrapS);
+                wrap_p = wrapMode(samp->wrapP);
 
                 switch (samp->minfilter) {
                 case AK_MINFILTER_LINEAR:       minfilter = GL_LINEAR; break;
@@ -127,7 +125,7 @@ void set_up_color(
                 glSamplerParameteri(*sampler, GL_TEXTURE_MAG_FILTER, magfilter);
 
 
-                AkInput* tex_coord = ak_meshInputGet(prim, tex->coordInputName, tex->slot); //
+                //AkInput* tex_coord = ak_meshInputGet(prim, tex->coordInputName, tex->slot); //
                 auto components{ 0 };
                 auto width{ 0 };
                 auto height{ 0 };
@@ -169,33 +167,82 @@ void set_up_color(
 }
 
 
+Material processMaterial(AkMaterial* mat) {
+    Material material;
+    AkEffect* ef = (AkEffect*)ak_instanceObject(&mat->effect->base);
+    AkTechniqueFxCommon* tch = ef->profile->technique->common;
+    if (tch) {
+        setUpColor(tch->ambient, material, AMBIENT, myGui);
+        setUpColor(tch->emission, material, EMISIVE, myGui);
+        setUpColor(tch->diffuse, material, DIFFUSE, myGui);
+        setUpColor(tch->specular, material, SPECULAR, myGui);
 
-void proccess_node(AkNode* node, std::vector<Drawable>& primitives)
+        switch (tch->type) {
+        case AK_MATERIAL_METALLIC_ROUGHNESS: {
+            AkMetallicRoughness* mr = (AkMetallicRoughness*)tch;
+            AkColorDesc alb_cd;
+            AkColorDesc mr_cd;
+            AkColor col;
+            mr_cd.color = &col;
+
+            alb_cd.color = &mr->albedo;
+            alb_cd.texture = mr->albedoTex;
+            mr_cd.color->rgba.R = mr->metallic;
+            mr_cd.color->rgba.G = mr->roughness;
+            mr_cd.texture = mr->metalRoughTex;
+            setUpColor(&alb_cd, material, ALBEDO, myGui);
+            setUpColor(&mr_cd, material, MET_ROUGH, myGui);
+            break;
+        }
+
+        case AK_MATERIAL_SPECULAR_GLOSSINES: {
+            AkSpecularGlossiness* sg = (AkSpecularGlossiness*)tch;
+            AkColorDesc sg_cd;
+            AkColorDesc dif_cd;
+            sg_cd.color = &sg->specular;
+            sg_cd.texture = sg->specGlossTex;
+            dif_cd.color = &sg->diffuse;
+            dif_cd.texture = sg->diffuseTex;
+            setUpColor(&sg_cd, material, SP_GLOSSINESS, myGui);
+            setUpColor(&dif_cd, material, SP_DIFFUSE, myGui);
+            break;
+        }
+        };
+    }
+    return material;
+}
+
+void proccessNode(AkNode* node, std::vector<Drawable>& primitives, Scene* scene)
 {
-    Drawable primitive;
-    primitive.loadMatrix(node);
-
     if (node->geometry) {
         AkGeometry* geometry{ ak_instanceObjectGeom(node) };
         AkMesh* mesh{ (AkMesh*)ak_objGet(geometry->gdata) };
         if ((AkGeometryType)geometry->gdata->type) {
             if (mesh) {
-                primitive.processMesh(mesh->primitive);
-                primitives.push_back(primitive);
+                AkMeshPrimitive* ptr = mesh->primitive;
+                while (ptr) {
+                    // ptr.material
+                    Drawable primitive;
+                    primitive.scene = scene;
+                    primitive.loadMatrix(node);
+                    primitive.processMesh(ptr);
+                    primitive.allAssets.bufferViews = &scene->primitives.bufferViews;
+                    primitive.allAssets.docDataBuffer = scene->primitives.docDataBuffer;
+                    primitives.push_back(primitive);
+                    ptr = ptr->next;
+                }
             }
         }
-        if (node->next) {
-            node = node->next;
-            proccess_node(node, primitives);
-        }
-        if (node->chld) {
-            node = node->chld;
-            proccess_node(node, primitives);
-        }
+    }
+    if (node->chld) {
+        proccessNode(node->chld, primitives, scene);
+    }
+    if (node->next) {
+        proccessNode(node->next, primitives, scene);
     }
 }
 
-std::string print_coord_system(AkCoordSys* coord) 
+std::string printCoordSystem(AkCoordSys* coord) 
 {
     if (coord) {
         AkAxis axis[] = {
@@ -231,7 +278,7 @@ std::string print_coord_system(AkCoordSys* coord)
     return "CoordSys is nullptr!\n";
 }
 
-std::string print_doc_information(AkDocInf* inf, AkUnit* unit) 
+std::string printDocInformation(AkDocInf* inf, AkUnit* unit) 
 {
     std::string infString;
     if (inf && unit) {
@@ -256,7 +303,7 @@ std::string print_doc_information(AkDocInf* inf, AkUnit* unit)
 
 
 
-void format_attribute(GLint attr_location, AkAccessor* acc)
+void formatAttribute(GLint attr_location, AkAccessor* acc)
 {
     int comp_size{ acc->componentSize };
     int type{ acc->componentType};
@@ -292,7 +339,7 @@ void format_attribute(GLint attr_location, AkAccessor* acc)
     glVertexAttribFormat(attr_location, comp_size, type, normalize, 0);
 }
 
-char* read_file(const char* file_name)
+char* readFile(const char* file_name)
 {
     FILE* fs;
     fopen_s(&fs, file_name, "rb");
@@ -311,7 +358,7 @@ char* read_file(const char* file_name)
     return buffer;
 }
 
-GLint check_pipeline_status(GLuint vertex_shader, GLuint fragment_shader) 
+GLint checkPipelineStatus(GLuint vertex_shader, GLuint fragment_shader) 
 {
     GLint v_comp_status, f_comp_status;
     glGetShaderiv(vertex_shader, GL_COMPILE_STATUS, &v_comp_status);
