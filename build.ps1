@@ -18,18 +18,27 @@ function Invoke-Build {
     }
 }
 
-Write-Output @"
+function Confirm-Delete {
+    [CmdletBinding()]
+    param()
+    
+    if ($PSCmdlet.ShouldContinue("Do you want to delete the build files?", "Confirm Delete")) {
+        Write-Host "Deleting build files..."
+        return $true
+    } else {
+        Write-Host "Skipped deletion."
+        return $false
+    }
+}
+
+Write-Host -ForegroundColor Yellow @"
 This is a script to build the project on Windows.
 Before you start make sure that the following tools are available on your system:
-- Build tools for Visual Studio - Microsoft SDK + MSVC compiler
-- CMake (Linux only)
-- Git
+- Build tools for Visual Studio - Microsoft SDK + MSVC compiler :  $((Get-Command msbuild -ErrorAction SilentlyContinue).Source)
+- CMake (Linux only): $((Get-Command cmake -ErrorAction SilentlyContinue).Source)
+- Git:  $((Get-Command git -ErrorAction SilentlyContinue).Source)
 "@
 
-Write-Output "System see following tools:"
-Write-Output "> Git: $((Get-Command git -ErrorAction SilentlyContinue).Source)"
-Write-Output "> MSBuild: $((Get-Command msbuild -ErrorAction SilentlyContinue).Source)"
-Write-Output "> CMake: $((Get-Command cmake -ErrorAction SilentlyContinue).Source)" 
 
 Invoke-Build
 
@@ -88,6 +97,9 @@ if (Test-Path $searchRoot -PathType Container) {
     $env:Path += ";$($msbuildPath | Split-Path -Parent)"
 }
 
+(Get-Content -Path $assetkitBuildDir/build.bat -Raw) -replace 'git submodule -q update --init --recursive 2> \$null', "git submodule -q update --init --recursive" |
+    Set-Content -Path $assetkitBuildDir/build.bat -NoNewline
+
 (Get-Content -Path $assetkitBuildDir/build.bat -Raw) -replace 'msbuild assetkit.vcxproj /p:Configuration=Debug', "msbuild $assetkitBuildDir/$assetkitProj /p:Configuration=Release  /p:Platform=x64" |
     Set-Content -Path $assetkitBuildDir/build.bat -NoNewline
 
@@ -129,9 +141,14 @@ Copy-Item -Path "$buildDir/glfw/glfw-3.5.1.bin.WIN64/include/GLFW/*" -Destinatio
 
 Write-Output "Building solution ...."
 msbuild $projectRoot\VolumetricLighting.sln -t:Rebuild -p:Configuration=Release -p:Platform=x64
+Write-Output "Build completed ...."
 
-Write-Output "Cleaning up build directory ...."
-Remove-Item -Path $buildDir -Recurse -Force
+Write-Host -ForegroundColor Yellow "Do you want to delete the build files?"
+if(Confirm-Delete) {
+    Write-Output "Cleaning up build directory ...."
+    Remove-Item -Path $buildDir -Recurse -Force
+}
+
 
 Write-Output "Test execution ...."
 $env:Path += ";$projectRoot/lib"
