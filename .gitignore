@@ -43,3 +43,6 @@
 /Volumetr.*
 /build
 /include
+/res
+
+imgui.ini
