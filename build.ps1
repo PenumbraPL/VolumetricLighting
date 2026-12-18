@@ -52,24 +52,34 @@ New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 
 $glfwUrl = "https://github.com/glfw/glfw/releases/download/3.5.1/glfw-3.5.1.bin.WIN64.zip"
 $glewUrl = "https://github.com/nigels-com/glew/releases/download/glew-2.3.1/glew-2.3.1-win32.zip"
+$assetsUrl = "https://github.com/PenumbraPL/VolumetricLighting/releases/download/v1.0/resources.zip"
 
 $glfwZip = Join-Path $buildDir "glfw-3.5.1.bin.WIN64.zip"
 $glewZip = Join-Path $buildDir "glew-2.3.1-win32.zip"
+$assetsZip = Join-Path $buildDir "res.zip"
 
 if (-not (Test-Path $buildDir/glfw -PathType Container)) {
     Invoke-WebRequest -Uri $glfwUrl -OutFile $glfwZip
     Expand-Archive -Path $glfwZip -DestinationPath $buildDir/glfw -Force
 }
+
 if (-not (Test-Path $buildDir/glew -PathType Container)) {
     Invoke-WebRequest -Uri $glewUrl -OutFile $glewZip
     Expand-Archive -Path $glewZip -DestinationPath $buildDir/glew -Force
 }
 
+Write-Output "Downloading and extracting assetkit..."
 if (Test-Path -Path $buildDir/assetkit -PathType Container) {
     Write-Output "Folder exists: $buildDir/assetkit"
     Write-Output "Skipping cloning ...."
 } else {
     git clone --recursive https://github.com/recp/assetkit.git build/assetkit --branch v0.3.1 --single-branch
+}
+
+Write-Output "Downloading and extracting assets..."
+if (-not (Test-Path $projectRoot/res -PathType Container)) {
+    Invoke-WebRequest -Uri $assetsUrl -OutFile $assetsZip
+    Expand-Archive -Path $assetsZip -DestinationPath $projectRoot -Force
 }
 
 # Change proj from v143 to v145
@@ -97,6 +107,7 @@ if (Test-Path $searchRoot -PathType Container) {
     $env:Path += ";$($msbuildPath | Split-Path -Parent)"
 }
 
+# Wrong configuration in build files for assetkit and ds in version 3.1 (3.2 named somewhere)
 (Get-Content -Path $assetkitBuildDir/build.bat -Raw) -replace 'git submodule -q update --init --recursive 2> \$null', "git submodule -q update --init --recursive" |
     Set-Content -Path $assetkitBuildDir/build.bat -NoNewline
 
